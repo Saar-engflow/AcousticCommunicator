@@ -23,11 +23,7 @@ class MainActivity : ComponentActivity() {
     private val requestPermission =
         registerForActivityResult(
             ActivityResultContracts.RequestPermission()
-        ) { granted ->
-            if (!granted) {
-                // Microphone permission was denied
-            }
-        }
+        ) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,7 +51,7 @@ fun AcousticScreen() {
     val receiver = remember { AudioReceiver() }
 
     var isListening by remember { mutableStateOf(false) }
-    var toneDetected by remember { mutableStateOf(false) }
+    var detectedFrequency by remember { mutableStateOf<Int?>(null) }
 
     DisposableEffect(transmitter, receiver) {
         onDispose {
@@ -77,36 +73,37 @@ fun AcousticScreen() {
         ) {
 
             Text(
-                text = "Acoustic Communicator",
+                "Acoustic Communicator",
                 style = MaterialTheme.typography.headlineMedium
             )
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            Text("Acoustic transmission test")
+            Text("TRANSMITTER")
+
+            Button(onClick = {
+                transmitter.playTone(1000.0, 1000)
+            }) {
+                Text("Transmit 1000 Hz (0)")
+            }
+
+            Button(onClick = {
+                transmitter.playTone(2000.0, 1000)
+            }) {
+                Text("Transmit 2000 Hz (1)")
+            }
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            Button(
-                onClick = {
-                    transmitter.playTone(
-                        frequency = 1000.0,
-                        durationMs = 1000
-                    )
-                }
-            ) {
-                Text("Transmit 1000 Hz Tone")
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
+            Text("RECEIVER")
 
             Button(
                 onClick = {
                     if (!isListening) {
-                        receiver.startListening { detected ->
-                            if (toneDetected != detected) {
-                                toneDetected = detected
-                            }
+                        detectedFrequency = null
+
+                        receiver.startListening { frequency ->
+                            detectedFrequency = frequency
                         }
 
                         isListening = true
@@ -117,26 +114,25 @@ fun AcousticScreen() {
                 Text("Start Listening")
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
             Button(
                 onClick = {
                     receiver.stopListening()
                     isListening = false
-                    toneDetected = false
+                    detectedFrequency = null
                 },
                 enabled = isListening
             ) {
                 Text("Stop Listening")
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Text(
-                text = when {
-                    !isListening -> "Microphone: Stopped"
-                    toneDetected -> "1 kHz TONE DETECTED!"
-                    else -> "Listening... No tone detected"
+                when {
+                    !isListening -> "Microphone stopped"
+                    detectedFrequency == 1000 -> "1000 Hz detected: BIT 0"
+                    detectedFrequency == 2000 -> "2000 Hz detected: BIT 1"
+                    else -> "Listening... No valid tone"
                 },
                 style = MaterialTheme.typography.titleMedium
             )

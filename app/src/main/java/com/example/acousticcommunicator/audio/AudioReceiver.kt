@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 class AudioReceiver {
@@ -17,7 +18,7 @@ class AudioReceiver {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    fun startListening(onToneDetected: (Boolean) -> Unit) {
+    fun startListening(onFrequencyDetected: (Int?) -> Unit) {
         if (listening) return
 
         val sampleRate = 44100
@@ -30,7 +31,7 @@ class AudioReceiver {
         )
 
         if (minBufferSize <= 0) {
-            throw IllegalStateException("Microphone recording is unavailable")
+            throw IllegalStateException("Microphone recording unavailable")
         }
 
         val recorder = AudioRecord(
@@ -55,53 +56,71 @@ class AudioReceiver {
 
             var consecutiveHits = 0
             var consecutiveMisses = 0
-            var reportedDetected = false
+            var reportedFrequency: Int? = null
 
             while (listening) {
-
-                val count = recorder.read(
-                    samples,
-                    0,
-                    samples.size
-                )
+                val count = recorder.read(samples, 0, samples.size)
 
                 if (count != bufferSamples) continue
 
                 val mean = samples.take(count).average()
 
                 var energy = 0.0
-                var real = 0.0
-                var imaginary = 0.0
+                var power1000 = 0.0
+                var power2000 = 0.0
 
-                val frequency = 1000.0
-                val omega = 2.0 * PI * frequency / sampleRate
+                var real1000 = 0.0
+                var imaginary1000 = 0.0
+                var real2000 = 0.0
+                var imaginary2000 = 0.0
 
                 for (i in 0 until count) {
                     val sample = samples[i] - mean
                     energy += sample * sample
 
-                    real += sample * cos(omega * i)
-                    imaginary += sample * kotlin.math.sin(omega * i)
+                    val angle1000 = 2.0 * PI * 1000.0 * i / sampleRate
+                    val angle2000 = 2.0 * PI * 2000.0 * i / sampleRate
+
+                    real1000 += sample * cos(angle1000)
+                    imaginary1000 += sample * sin(angle1000)
+
+                    real2000 += sample * cos(angle2000)
+                    imaginary2000 += sample * sin(angle2000)
                 }
 
+                power1000 = real1000 * real1000 +
+                        imaginary1000 * imaginary1000
+
+                power2000 = real2000 * real2000 +
+                        imaginary2000 * imaginary2000
+
                 val rms = sqrt(energy / count)
-
-                val targetPower =
-                    real * real + imaginary * imaginary
-
                 val expectedPower = count * energy / 2.0
 
-                val concentration =
-                    if (expectedPower > 0.0) {
-                        targetPower / expectedPower
+                val concentration1000 =
+                    if (expectedPower > 0.0) power1000 / expectedPower else 0.0
+
+                val concentration2000 =
+                    if (expectedPower > 0.0) power2000 / expectedPower else 0.0
+
+                val strongestFrequency = when {
+                    concentration1000 >= concentration2000 -> 1000
+                    else -> 2000
+                }
+
+                val strongestConcentration = maxOf(
+                    concentration1000,
+                    concentration2000
+                )
+
+                val detectedFrequency =
+                    if (rms > 450 && strongestConcentration > 0.55) {
+                        strongestFrequency
                     } else {
-                        0.0
+                        null
                     }
 
-                val detected =
-                    rms > 450 && concentration > 0.55
-
-                if (detected) {
+                if (detectedFrequency != null) {
                     consecutiveHits++
                     consecutiveMisses = 0
                 } else {
@@ -109,17 +128,19 @@ class AudioReceiver {
                     consecutiveMisses++
                 }
 
-                if (!reportedDetected && consecutiveHits >= 3) {
-                    reportedDetected = true
+                if (consecutiveHits >= 3 &&
+                    reportedFrequency != detectedFrequency
+                ) {
+                    reportedFrequency = detectedFrequency
                     mainHandler.post {
-                        onToneDetected(true)
+                        onFrequencyDetected(detectedFrequency)
                     }
                 }
 
-                if (reportedDetected && consecutiveMisses >= 2) {
-                    reportedDetected = false
+                if (consecutiveMisses >= 2 && reportedFrequency != null) {
+                    reportedFrequency = null
                     mainHandler.post {
-                        onToneDetected(false)
+                        onFrequencyDetected(null)
                     }
                 }
             }
@@ -134,7 +155,6 @@ class AudioReceiver {
                 it.stop()
             } catch (_: IllegalStateException) {
             }
-
             it.release()
         }
 
